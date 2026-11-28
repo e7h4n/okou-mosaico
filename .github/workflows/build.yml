@@ -43,6 +43,7 @@ jobs:
         id: ver
         shell: bash
         run: |
+          git config --global --add safe.directory '*'
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             ver="${GITHUB_REF_NAME}"
           elif [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
