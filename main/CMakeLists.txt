@@ -1,0 +1,44 @@
+idf_component_register(
+    SRCS
+        "main.cpp"
+        "storage.cpp"
+        "http_client.cpp"
+        "auth.cpp"
+        "client.cpp"
+        "ably_protocol.cpp"
+        "realtime.cpp"
+        "audio.cpp"
+        "hardware.cpp"
+        "markdown.cpp"
+        "orbit.cpp"
+        "ui.cpp"
+        "assets/okou_avatars.c"
+    INCLUDE_DIRS
+        "."
+        "assets"
+    PRIV_REQUIRES
+        eh_agent
+        esp-mosaico-bsp
+        md4c
+        nlohmann_json
+        esp_http_client
+        esp_websocket_client
+        esp_timer
+        mbedtls
+        littlefs
+        nvs_flash
+    EMBED_FILES
+        "assets/Geist-Medium.ttf"
+        "assets/Geist-Bold.ttf"
+        "assets/Silkscreen-Regular.ttf"
+        "assets/NotoSansSC-Regular-sub.ttf"
+)
+
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    OKOU_API_ORIGIN_STR="${OKOU_API_ORIGIN}"
+    OKOU_OAUTH_CLIENT_ID_STR="${OKOU_OAUTH_CLIENT_ID}"
+    OKOU_MOSAICO_VERSION_STR="${PROJECT_VER}"
+)
+target_compile_options(${COMPONENT_LIB} PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17>
+)

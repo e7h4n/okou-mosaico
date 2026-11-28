@@ -1,0 +1,88 @@
+name: Build ESP-Mosaico Firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Host unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run core unit tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -O2 \
+            -Imain -Icomponents/nlohmann_json/include \
+            main/ably_protocol.cpp tests/core_test.cpp \
+            -o /tmp/okou_core_test
+          /tmp/okou_core_test
+
+  firmware:
+    name: Build ESP32-S31 firmware
+    needs: test
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v6.2@sha256:0e714292d8b4e6e75cb42e25461716221448858e125d96dbfea09732964c412d
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME}"
+          elif [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+            ver="v0.1.$(git rev-list --count HEAD)"
+          else
+            ver="dev-$(git rev-parse --short HEAD)"
+          fi
+          echo "ver=${ver}" >> "$GITHUB_OUTPUT"
+          echo "Building version ${ver}"
+
+      - name: Build okou-mosaico.bin
+        shell: bash
+        env:
+          OKOU_MOSAICO_VERSION: ${{ steps.ver.outputs.ver }}
+          OKOU_OAUTH_CLIENT_ID: ${{ vars.OKOU_OAUTH_CLIENT_ID }}
+        run: |
+          set -eo pipefail
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh"
+          idf.py -DIDF_TARGET=esp32s31 -DPROJECT_VER="${OKOU_MOSAICO_VERSION}" app
+          mkdir -p dist
+          cp build/okou-mosaico.bin "dist/okou-mosaico-${OKOU_MOSAICO_VERSION}-esp32s31.bin"
+          python3 tools/verify_image.py "dist/okou-mosaico-${OKOU_MOSAICO_VERSION}-esp32s31.bin" "${OKOU_MOSAICO_VERSION}"
+          (cd dist && sha256sum *.bin > SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: okou-mosaico-${{ steps.ver.outputs.ver }}
+          path: dist/
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.ver }}
+          name: Okou for ESP-Mosaico ${{ steps.ver.outputs.ver }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
+          make_latest: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
