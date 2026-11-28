@@ -88,10 +88,10 @@ class UI {
     std::time_t clock_minute_ = -1;
     long recording_seconds_ = -1;
 
-    lv_font_t *font_ = nullptr;
-    lv_font_t *detail_font_ = nullptr;
-    lv_font_t *greeting_font_ = nullptr;
-    lv_font_t *display_font_ = nullptr;
+    const lv_font_t *font_ = nullptr;
+    const lv_font_t *detail_font_ = nullptr;
+    const lv_font_t *greeting_font_ = nullptr;
+    const lv_font_t *display_font_ = nullptr;
     std::vector<lv_font_t *> loaded_fonts_;
     MarkdownFonts markdown_fonts_;
 

@@ -3,7 +3,7 @@
 #include "client.hpp"
 #include "esp_log.h"
 #include "esp_random.h"
-#include "mbedtls/sha256.h"
+#include "psa/crypto.h"
 #include "storage.hpp"
 #include "wav_encoder.hpp"
 #include <algorithm>
@@ -187,7 +187,13 @@ std::string scoped_path(const Config &c, const Tokens &t, const std::string &pre
         throw std::runtime_error("Private data directory and identity required");
     const std::string scope = c.api_origin + "\n" + t.user_id + "\n" + t.org_id + "\n" + key_suffix;
     unsigned char digest[32]{};
-    mbedtls_sha256(reinterpret_cast<const unsigned char *>(scope.data()), scope.size(), digest, 0);
+    std::size_t digest_len = 0;
+    if (psa_crypto_init() != PSA_SUCCESS ||
+        psa_hash_compute(PSA_ALG_SHA_256, reinterpret_cast<const uint8_t *>(scope.data()),
+                         scope.size(), digest, sizeof(digest), &digest_len) != PSA_SUCCESS ||
+        digest_len != sizeof(digest)) {
+        throw std::runtime_error("SHA-256 hash failed");
+    }
     static constexpr char hex[] = "0123456789abcdef";
     std::string key;
     key.reserve(32);

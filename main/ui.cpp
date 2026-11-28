@@ -137,7 +137,7 @@ UI::UI(lv_display_t *display, ActionCallback on_action) : on_action_(std::move(o
     orbit_ = std::make_unique<PocketOrbit>(root_, recording_waveform);
 
     const auto load_ttf = [this](const uint8_t *start, const uint8_t *end, int size,
-                                 lv_font_t *fallback = nullptr) -> lv_font_t * {
+                                 const lv_font_t *fallback = nullptr) -> const lv_font_t * {
         auto *f = lv_tiny_ttf_create_data(start, static_cast<std::size_t>(end - start), size);
         if (f) {
             if (fallback)
@@ -147,9 +147,9 @@ UI::UI(lv_display_t *display, ActionCallback on_action) : on_action_(std::move(o
         return f ? f : fallback;
     };
 
-    auto *cjk_body = load_ttf(cjk_font_start, cjk_font_end, 18);
-    auto *cjk_detail = load_ttf(cjk_font_start, cjk_font_end, 14);
-    auto *cjk_heading = load_ttf(cjk_font_start, cjk_font_end, 24);
+    auto *cjk_body = load_ttf(cjk_font_start, cjk_font_end, 18, &lv_font_montserrat_16);
+    auto *cjk_detail = load_ttf(cjk_font_start, cjk_font_end, 14, &lv_font_montserrat_14);
+    auto *cjk_heading = load_ttf(cjk_font_start, cjk_font_end, 24, &lv_font_montserrat_16);
 
     font_ = load_ttf(geist_med_start, geist_med_end, 18, cjk_body);
     detail_font_ = load_ttf(geist_med_start, geist_med_end, 14, cjk_detail);
@@ -202,7 +202,7 @@ lv_obj_t *UI::label(lv_obj_t *parent, const std::string &text, int x, int y, int
         lv_obj_set_style_text_font(obj, font, 0);
     if (height > 0) {
         lv_obj_set_height(obj, height);
-        lv_label_set_long_mode(obj, LV_LABEL_LONG_CLIP);
+        lv_label_set_long_mode(obj, LV_LABEL_LONG_MODE_CLIP);
     }
     return obj;
 }

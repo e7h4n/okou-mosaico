@@ -198,10 +198,9 @@ class Engine {
         }
     }
 
-    void handle_error(const std::exception &ex) {
-        ESP_LOGW(TAG, "Operation error: %s", ex.what());
-        const auto *http = dynamic_cast<const HttpError *>(&ex);
-        const long st = http ? http->status : 0;
+    void handle_error(const std::exception &ex, long status_code = 0) {
+        ESP_LOGW(TAG, "Operation error (status=%ld): %s", status_code, ex.what());
+        const long st = status_code;
         std::string msg = (st == 401)   ? "Sign-in expired; sign in again"
                           : (st == 403) ? "Access not granted; check scopes"
                                         : "Network unavailable";
@@ -540,9 +539,12 @@ class Engine {
             }
             try {
                 task();
+            } catch (const HttpError &ex) {
+                if (!stopping_)
+                    handle_error(ex, ex.status);
             } catch (const std::exception &ex) {
                 if (!stopping_)
-                    handle_error(ex);
+                    handle_error(ex, 0);
             } catch (...) {
                 ESP_LOGE(TAG, "Unknown worker exception");
             }

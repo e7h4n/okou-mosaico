@@ -23,15 +23,14 @@ void mount_data_partition() {
     std::lock_guard<std::mutex> lock(g_storage_mutex);
     if (g_mounted)
         return;
-    const esp_vfs_littlefs_conf_t conf = {
-        .base_path = "/data",
-        .partition_label = "data",
-        .partition = nullptr,
-        .format_if_mount_failed = true,
-        .read_only = false,
-        .dont_mount = false,
-        .grow_on_mount = true,
-    };
+    esp_vfs_littlefs_conf_t conf = {};
+    conf.base_path = "/data";
+    conf.partition_label = "data";
+    conf.partition = nullptr;
+    conf.format_if_mount_failed = true;
+    conf.read_only = false;
+    conf.dont_mount = false;
+    conf.grow_on_mount = true;
     const esp_err_t err = esp_vfs_littlefs_register(&conf);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to mount /data LittleFS: %s", esp_err_to_name(err));
