@@ -578,8 +578,7 @@ extern "C" void app_main(void) {
 
     // Start CO5300 480x480 AMOLED + CST9220 touch via ESP-Mosaico BSP + LVGL 9 adapter.
     bsp_display_config_t disp_cfg = BSP_DISPLAY_DEFAULT_CONFIG();
-    // The BSP's QSPI bus accepts at most eight full-width rows per transfer.
-    disp_cfg.buffer_height = 8;
+    // Full-height double buffers in PSRAM; CMakeLists.txt lifts the BSP's eight-row QSPI cap.
     // TouchInput owns the controller so short taps survive slow full-screen frames.
     disp_cfg.enable_touch = false;
     disp_cfg.task_stack_size = 16384;
