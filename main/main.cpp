@@ -7,6 +7,7 @@
 #include "eh_agent.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_netif_sntp.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -59,7 +60,7 @@ class Engine {
     void initialize() {
         enqueue([this] {
             auto s = load_session();
-            // Wait briefly for EspHub Wi-Fi + SNTP so TLS certificates validate cleanly.
+            // Wait briefly for Wi-Fi and SNTP so TLS certificates validate cleanly.
             for (int i = 0; i < 40 && !stopping_; ++i) {
                 if (std::time(nullptr) > 1700000000L)
                     break;
@@ -565,8 +566,13 @@ extern "C" void app_main(void) {
     setenv("TZ", "CST-8", 1);
     tzset();
 
-    // Start EspHub agent first (manages Wi-Fi STA, SNTP, and cloud OTA).
+    // The agent manages Wi-Fi and OTA. Applications own clock synchronization.
     ESP_ERROR_CHECK(eh_agent_start());
+    esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    const esp_err_t sntp_result = esp_netif_sntp_init(&sntp);
+    if (sntp_result != ESP_OK) {
+        ESP_LOGW(okou::TAG, "SNTP start failed: %s", esp_err_to_name(sntp_result));
+    }
 
     // Mount /data LittleFS for durable OAuth tokens, thread binding, and pending send ledger.
     okou::storage::mount_data_partition();

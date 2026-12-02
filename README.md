@@ -18,7 +18,7 @@ Adapted directly from [e7h4n/okou-zero](https://github.com/e7h4n/okou-zero) — 
   - Durable pending-send ledger and account-scoped thread bindings persisted on the `/data` LittleFS partition.
   - Ably Realtime WebSocket v6 (`user-org:<user>:<org>`) with resume, heartbeat pings, and automatic token renewal.
 - **Native EspHub Integration**:
-  - Built on `esphub-sdk` `v8.3.0` (`eh_agent_start()`) for Wi-Fi management, SNTP time sync, and wireless cloud OTA.
+  - Uses `esphub-sdk` `v8.3.0` (`eh_agent_start()`) for Wi-Fi management and wireless cloud OTA, and ESP-IDF SNTP for clock synchronization.
   - Compatible with `esphub-bootloader` `esp32s31-16mb` (`DIO` 80 MHz + `SPI_FLASH_AUTO_SUSPEND`, 8 MiB `app` slot + `/data` LittleFS).
 
 ## Controls
