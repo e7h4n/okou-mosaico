@@ -18,6 +18,7 @@
 #include "realtime.hpp"
 #include "remote_touch.hpp"
 #include "storage.hpp"
+#include "touch_input.hpp"
 #include "ui.hpp"
 #include <atomic>
 #include <chrono>
@@ -579,7 +580,8 @@ extern "C" void app_main(void) {
     bsp_display_config_t disp_cfg = BSP_DISPLAY_DEFAULT_CONFIG();
     // The BSP's QSPI bus accepts at most eight full-width rows per transfer.
     disp_cfg.buffer_height = 8;
-    disp_cfg.enable_touch = true;
+    // TouchInput owns the controller so short taps survive slow full-screen frames.
+    disp_cfg.enable_touch = false;
     disp_cfg.task_stack_size = 16384;
     lv_display_t *disp = bsp_display_start_with_config(&disp_cfg);
     ESP_ERROR_CHECK(disp ? ESP_OK : ESP_FAIL);
@@ -588,8 +590,10 @@ extern "C" void app_main(void) {
     static okou::Engine engine(cfg);
     std::unique_ptr<okou::UI> ui;
     okou::RemoteTouch remote_touch;
+    static okou::TouchInput touch_input;
 
     if (bsp_display_lock(-1)) {
+        touch_input.start(disp, disp_cfg.rotation);
         remote_touch.initialize(disp);
         ui = std::make_unique<okou::UI>(disp, [](okou::Action a) { engine.handle_action(a); });
         ui->battery = okou::hw::read_battery();
@@ -610,7 +614,7 @@ extern "C" void app_main(void) {
         const bool long_pressed = ai_long_pressed.exchange(false);
         const bool battery_due = (xTaskGetTickCount() - last_battery_tick) >= pdMS_TO_TICKS(5000);
 
-        if (bsp_display_lock(50)) {
+        if (bsp_display_lock(-1)) {
             bool dirty = engine.drain_ui();
             remote_touch.poll();
             if (clicked) {

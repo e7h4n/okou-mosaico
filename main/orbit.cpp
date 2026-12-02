@@ -15,6 +15,10 @@ constexpr std::uint32_t pale = 0xb5c899;
 constexpr std::uint32_t moss = 0x647c76;
 constexpr int canvas_top = 48;
 constexpr int canvas_height = 352;
+constexpr std::uint32_t transition_ms = 340;
+constexpr double nudge_reach = 22.0;
+constexpr double bob_reach = 3.0;
+constexpr double paint_margin = 8.0;
 
 double smooth(double t) {
     t = std::clamp(t, 0.0, 1.0);
@@ -114,8 +118,8 @@ PocketOrbit::PocketOrbit(lv_obj_t *root, const RecordingWaveform &mic) : microph
                 lv_timer_pause(timer);
                 return;
             }
-            lv_obj_invalidate(art.object_);
-            if (!art.continuous() && lv_tick_elaps(art.entered_) >= 340U)
+            art.invalidate_art();
+            if (!art.continuous() && lv_tick_elaps(art.entered_) >= transition_ms)
                 lv_timer_pause(timer);
         },
         50, this);
@@ -170,6 +174,41 @@ void PocketOrbit::sky(lv_obj_t *parent, int width, int height) const {
         LV_EVENT_DRAW_MAIN, nullptr);
 }
 
+void PocketOrbit::invalidate_art() const {
+    // A scene change moves the art across the canvas, so repaint everything until it settles.
+    if (lv_tick_elaps(entered_) < transition_ms) {
+        lv_obj_invalidate(object_);
+        return;
+    }
+    // Once settled, bobbing, nudging and the ring swing stay inside a fixed box around the
+    // pose; repainting only that box keeps frames short enough for responsive input.
+    const auto p = pose(transition_ms);
+    const double r = p.radius;
+    const bool recording = scene_ == OrbitScene::record;
+    const bool playful = scene_ == OrbitScene::welcome || scene_ == OrbitScene::ready;
+    const double rx = r * (recording ? 1.62 : 1.34);
+    const double ry = r * (recording ? 0.64 : 0.40);
+    const double star = std::max(3.0, r * 0.10) + 2.0;
+    const double face = r * (scene_ == OrbitScene::wait ? 1.40 : 1.85) * 0.5 * std::sqrt(2.0);
+    double reach_x = std::max(0.928 * rx + 0.373 * ry + star, face);
+    double reach_y = std::max(0.373 * rx + 0.928 * ry + r * 0.10 + star, face + r * 0.08);
+    if (playful) {
+        reach_x += nudge_reach;
+        reach_y += nudge_reach + bob_reach;
+    }
+    lv_area_t coords;
+    lv_obj_get_coords(object_, &coords);
+    const double cx = p.x + coords.x1;
+    const double cy = p.y + coords.y1 - canvas_top;
+    const lv_area_t area{
+        static_cast<int32_t>(std::floor(cx - reach_x - paint_margin)),
+        static_cast<int32_t>(std::floor(cy - reach_y - paint_margin)),
+        static_cast<int32_t>(std::ceil(cx + reach_x + paint_margin)),
+        static_cast<int32_t>(std::ceil(cy + reach_y + paint_margin)),
+    };
+    lv_obj_invalidate_area(object_, &area);
+}
+
 bool PocketOrbit::continuous() const {
     return scene_ == OrbitScene::welcome || scene_ == OrbitScene::record ||
            scene_ == OrbitScene::wait || scene_ == OrbitScene::ready;
@@ -202,7 +241,7 @@ PocketOrbit::Pose PocketOrbit::pose(uint32_t age) const {
     }
     if (!shown_)
         return to;
-    const double f = smooth(static_cast<double>(age) / 340.0);
+    const double f = smooth(static_cast<double>(age) / transition_ms);
     return {from_.x + (to.x - from_.x) * f, from_.y + (to.y - from_.y) * f,
             from_.radius + (to.radius - from_.radius) * f};
 }

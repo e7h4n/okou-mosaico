@@ -39,6 +39,7 @@ class PocketOrbit {
     bool nudging_ = false;
 
     bool continuous() const;
+    void invalidate_art() const;
     Pose pose(uint32_t age) const;
     void draw(lv_event_t *event) const;
 };
