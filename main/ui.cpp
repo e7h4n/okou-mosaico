@@ -412,13 +412,14 @@ void UI::render_header() {
     clock_minute_ = -1;
     update_clock();
 
-    // Live connection status dot + label.
-    const std::uint32_t dot_color = realtime_connected ? green : (wifi_online ? gold : border);
-    shape(header_, 132, 22, 8, 8, LV_RADIUS_CIRCLE, dot_color);
-    const char *net_text = realtime_connected ? "Live" : (wifi_online ? "Wi-Fi" : "Offline");
-    label(header_, net_text, 146, 16, 90, muted, detail_font_, 22);
+    if (realtime_connected) {
+        shape(header_, 132, 22, 8, 8, LV_RADIUS_CIRCLE, green);
+        label(header_, "Live", 146, 16, 60, muted, detail_font_, 22);
+    }
 
     // Battery percentage + charging bolt + bar on right.
+    label(header_, LV_SYMBOL_WIFI, 294, 16, 18, wifi_online ? muted : border,
+          &lv_font_montserrat_16, 22);
     auto *pct = label(header_,
                       battery.percent >= 0 ? std::to_string(battery.percent) + "%" : "--%",
                       326, 16, 56, muted, detail_font_, 22);
