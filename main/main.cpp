@@ -16,6 +16,7 @@
 #include "http_client.hpp"
 #include "okou_config.hpp"
 #include "realtime.hpp"
+#include "remote_touch.hpp"
 #include "storage.hpp"
 #include "ui.hpp"
 #include <atomic>
@@ -87,23 +88,6 @@ class Engine {
             });
             open_fixed_chat();
         });
-    }
-
-    void handle_hub_message(UI &ui) {
-        std::unique_ptr<char, decltype(&std::free)> message(eh_message_receive(), std::free);
-        if (!message)
-            return;
-        const auto envelope = Json::parse(message.get(), nullptr, false);
-        if (!envelope.contains("id") || !envelope["id"].is_string() ||
-            !envelope.contains("payload") || envelope["payload"] != Json{{"action", "sign_in"}})
-            return;
-        const auto id = envelope["id"].get<std::string>();
-        if (ui.page != Page::login || ui.busy || !ui.user_code.empty()) {
-            eh_message_send(R"({"action":"sign_in","state":"unavailable"})", id.c_str());
-            return;
-        }
-        ui.busy = true;
-        login(id);
     }
 
     void handle_action(Action action) {
@@ -266,7 +250,7 @@ class Engine {
         });
     }
 
-    void login(std::string reply_to = {}) {
+    void login() {
         login_cancelled_.store(false);
         emit([](UI &ui) {
             ui.page = Page::login;
@@ -276,7 +260,7 @@ class Engine {
             ui.verification_uri_complete.clear();
             ui.status = "Requesting device code...";
         });
-        enqueue([this, reply_to = std::move(reply_to)] {
+        enqueue([this] {
             realtime_.reset();
             auto s = load_session();
             s->cancelled.store(false);
@@ -295,15 +279,7 @@ class Engine {
                 ui.verification_uri_complete = code.verification_uri_complete;
                 ui.status = "Choose your workspace when approving";
             });
-            if (!reply_to.empty()) {
-                const auto reply = Json{{"action", "sign_in"},
-                                        {"state", "awaiting_approval"},
-                                        {"verification_uri", code.verification_uri},
-                                        {"verification_uri_complete", code.verification_uri_complete},
-                                        {"user_code", code.user_code},
-                                        {"expires_in", code.expires_in}}.dump();
-                eh_message_send(reply.c_str(), reply_to.c_str());
-            }
+            eh_event("okou.sign_in", R"({"state":"awaiting_approval"})");
 
             const auto deadline =
                 std::chrono::steady_clock::now() + std::chrono::seconds(code.expires_in);
@@ -611,8 +587,10 @@ extern "C" void app_main(void) {
     static okou::Config cfg;
     static okou::Engine engine(cfg);
     std::unique_ptr<okou::UI> ui;
+    okou::RemoteTouch remote_touch;
 
     if (bsp_display_lock(-1)) {
+        remote_touch.initialize(disp);
         ui = std::make_unique<okou::UI>(disp, [](okou::Action a) { engine.handle_action(a); });
         ui->battery = okou::hw::read_battery();
         ui->render();
@@ -634,7 +612,7 @@ extern "C" void app_main(void) {
 
         if (bsp_display_lock(50)) {
             bool dirty = engine.drain_ui();
-            engine.handle_hub_message(*ui);
+            remote_touch.poll();
             if (clicked) {
                 ui->on_ai_click();
                 dirty = false; // on_ai_click renders when needed

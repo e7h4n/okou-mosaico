@@ -55,6 +55,21 @@ python3 tools/verify_image.py build/okou-mosaico.bin
 
 Every push to `main` publishes a verified `okou-mosaico-<ver>-esp32s31.bin` asset to [GitHub Releases](https://github.com/e7h4n/okou-mosaico/releases). Put your ESP-Mosaico into EspHub Bootloader mode and install the release binary URL via `ota_install(kind="app")`.
 
+## Remote touch debugging
+
+Send a touch event with the EspHub `devices_send` tool while the app is online.
+
+```json
+{
+  "device_id": "<your ESP-Mosaico device UUID>",
+  "payload": {"action": "touch", "phase": "tap", "x": 240, "y": 435}
+}
+```
+
+Coordinates are integer screen pixels from 0 to 479, measured from the top left. Use `tap` for a single click, or send `down`, optional `move` events, and `up` for a gesture. A press is canceled after five seconds without another event or when EspHub disconnects.
+
+Use `logs_read` to correlate the device reply by `reply_to`. A reply of `ok` means LVGL received the input. `invalid_event` indicates an unsupported phase or coordinate, and `invalid_sequence` indicates a missing press or a press already in progress.
+
 ## License
 
 MIT License — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
