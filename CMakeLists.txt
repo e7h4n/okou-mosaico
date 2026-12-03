@@ -60,6 +60,19 @@ else()
             message(FATAL_ERROR "Failed to checkout esp-mosaico-bsp")
         endif()
     endif()
+    # The pinned BSP caps each QSPI transfer at eight display rows, forcing LVGL to render a
+    # frame in 60 strips. Allow a full 480x480 RGB565 frame per transfer, as mosaico-claw does
+    # on the same bus, so LVGL renders each dirty area in one pass.
+    set(_bsp_display "${MOSAICO_BSP_DIR}/components/esp-mosaico-bsp/onboard/display.c")
+    file(READ "${_bsp_display}" _bsp_display_source)
+    string(REPLACE "#define BSP_LCD_DMA_CHUNK_LINES 8\n" "#define BSP_LCD_DMA_CHUNK_LINES 480\n"
+        _bsp_display_patched "${_bsp_display_source}")
+    if(NOT _bsp_display_patched MATCHES "#define BSP_LCD_DMA_CHUNK_LINES 480\n")
+        message(FATAL_ERROR "esp-mosaico-bsp no longer defines BSP_LCD_DMA_CHUNK_LINES 8")
+    endif()
+    if(NOT _bsp_display_patched STREQUAL _bsp_display_source)
+        file(WRITE "${_bsp_display}" "${_bsp_display_patched}")
+    endif()
 endif()
 
 list(APPEND EXTRA_COMPONENT_DIRS

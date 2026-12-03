@@ -8,6 +8,7 @@ idf_component_register(
         "ably_protocol.cpp"
         "realtime.cpp"
         "remote_touch.cpp"
+        "touch_input.cpp"
         "audio.cpp"
         "hardware.cpp"
         "markdown.cpp"
