@@ -2,6 +2,7 @@
 // Host unit tests for okou-mosaico pure C++17 core modules.
 #include "ably_protocol.hpp"
 #include "chat_navigation.hpp"
+#include "gzip.hpp"
 #include "okou_config.hpp"
 #include "recording_waveform.hpp"
 #include "wav_encoder.hpp"
@@ -9,9 +10,57 @@
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
+#include <zlib.h>
 
 namespace {
+
+std::string gzip(const std::string &plain) {
+    z_stream stream{};
+    if (deflateInit2(&stream, Z_BEST_COMPRESSION, Z_DEFLATED, 16 + MAX_WBITS, 8,
+                     Z_DEFAULT_STRATEGY) != Z_OK)
+        throw std::runtime_error("deflateInit2 failed");
+    std::string out(deflateBound(&stream, plain.size()), '\0');
+    stream.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(plain.data()));
+    stream.avail_in = static_cast<uInt>(plain.size());
+    stream.next_out = reinterpret_cast<Bytef *>(&out[0]);
+    stream.avail_out = static_cast<uInt>(out.size());
+    const int result = deflate(&stream, Z_FINISH);
+    out.resize(stream.total_out);
+    deflateEnd(&stream);
+    if (result != Z_STREAM_END)
+        throw std::runtime_error("deflate failed");
+    return out;
+}
+
+bool gunzip_throws(const std::string &compressed, std::size_t limit) {
+    try {
+        (void)okou::gunzip(compressed, limit);
+    } catch (const std::runtime_error &) {
+        return true;
+    }
+    return false;
+}
+
+void test_gunzip() {
+    std::string ndjson;
+    for (int i = 1; i <= 300; ++i)
+        ndjson += "{\"seqId\":" + std::to_string(i) + ",\"eventType\":\"output.message\"}\n";
+    const auto packed = gzip(ndjson);
+    assert(packed.size() > 2 && static_cast<unsigned char>(packed[0]) == 0x1f &&
+           static_cast<unsigned char>(packed[1]) == 0x8b);
+    assert(okou::gunzip(packed, ndjson.size()) == ndjson);
+    assert(okou::gunzip(gzip(""), 0).empty());
+
+    assert(gunzip_throws(packed, ndjson.size() - 1));
+    assert(gunzip_throws(packed.substr(0, packed.size() - 4), ndjson.size()));
+    assert(gunzip_throws(packed + "x", ndjson.size()));
+    assert(gunzip_throws(ndjson, ndjson.size()));
+    auto corrupt = packed;
+    corrupt[corrupt.size() - 8] ^= 0x01; // CRC-32 trailer
+    assert(gunzip_throws(corrupt, ndjson.size()));
+}
 
 void test_wav_encoder() {
     assert(okou::voice_recording_too_short(0));
@@ -164,6 +213,7 @@ int main() {
     test_recording_waveform();
     test_chat_navigation();
     test_ably_protocol();
+    test_gunzip();
     std::cout << "All okou-mosaico core unit tests passed.\n";
     return 0;
 }

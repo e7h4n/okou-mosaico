@@ -2,6 +2,7 @@
 // Native Okou MCP client for ESP-Mosaico, following okou-zero's documented HTTP wire contracts.
 #include "client.hpp"
 #include "esp_log.h"
+#include "gzip.hpp"
 #include "esp_random.h"
 #include "psa/crypto.h"
 #include "storage.hpp"
@@ -21,6 +22,8 @@ namespace {
 constexpr char TAG[] = "okou_client";
 constexpr std::size_t max_events = 4096;
 constexpr std::size_t max_messages = 100;
+// Matches the HTTP body limit that bounded snapshots before they were stored compressed.
+constexpr std::size_t max_snapshot_bytes = 4U * 1024U * 1024U;
 
 constexpr char mosaico_context[] =
     "The user sent this message from an Espressif ESP-Mosaico handheld. Its 480x480 rounded AMOLED "
@@ -463,6 +466,11 @@ Json Client::history_snapshot(const std::string &url) {
         throw std::runtime_error("Snapshot URL must use HTTPS");
     auto r = http_.request("GET", url);
     success(r);
+    // Snapshots are stored as gzip NDJSON with Content-Encoding: gzip, and esp_http_client
+    // does not decode content encodings.
+    const auto encoding = r.headers.find("content-encoding");
+    if (encoding != r.headers.end() && encoding->second == "gzip")
+        r.body = gunzip(r.body, max_snapshot_bytes);
     if (!r.body.empty() && r.body.back() != '\n')
         invalid();
     Json rows = Json::array();

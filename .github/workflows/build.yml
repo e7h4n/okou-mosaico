@@ -24,8 +24,8 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -O2 \
             -Imain -Icomponents/nlohmann_json/include \
-            main/ably_protocol.cpp tests/core_test.cpp \
-            -o /tmp/okou_core_test
+            main/ably_protocol.cpp main/gzip.cpp tests/core_test.cpp \
+            -lz -o /tmp/okou_core_test
           /tmp/okou_core_test
 
   firmware:

@@ -5,6 +5,7 @@ idf_component_register(
         "http_client.cpp"
         "auth.cpp"
         "client.cpp"
+        "gzip.cpp"
         "ably_protocol.cpp"
         "realtime.cpp"
         "remote_touch.cpp"
@@ -30,6 +31,7 @@ idf_component_register(
         mbedtls
         littlefs
         nvs_flash
+        zlib
     EMBED_FILES
         "assets/Geist-Medium.ttf"
         "assets/Geist-Bold.ttf"
