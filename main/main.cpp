@@ -616,14 +616,11 @@ extern "C" void app_main(void) {
         if (bsp_display_lock(-1)) {
             bool dirty = engine.drain_ui();
             remote_touch.poll();
-            if (clicked) {
-                ui->on_ai_click();
-                dirty = false; // on_ai_click renders when needed
-            }
-            if (long_pressed) {
-                ui->on_ai_long_press();
+            // A key handler that rendered already showed any drained updates.
+            if (clicked && ui->on_ai_click())
                 dirty = false;
-            }
+            if (long_pressed && ui->on_ai_long_press())
+                dirty = false;
             if (battery_due) {
                 last_battery_tick = xTaskGetTickCount();
                 const bool wifi_online = eh_net_has_ip();

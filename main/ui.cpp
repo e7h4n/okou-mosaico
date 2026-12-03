@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // 480x480 rounded-corner AMOLED LVGL UI faithfully adapted from e7h4n/okou-zero.
 #include "ui.hpp"
+#include "esp_log.h"
 #include "orbit.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 // Embedded TrueType fonts (linked via main/CMakeLists.txt EMBED_FILES).
 extern const uint8_t geist_med_start[] asm("_binary_Geist_Medium_ttf_start");
@@ -32,6 +34,14 @@ constexpr std::uint32_t on_sheet = 0x263733;
 constexpr std::uint32_t sheet_detail = 0x4c6259;
 
 constexpr int fold_size = 18;
+
+constexpr char TAG[] = "okou_ui";
+// The body runs to the bottom edge; the AI key replaces the old footer controls.
+constexpr int body_height = 432;
+// Baseline for the one-line AI key hint near the bottom of the body.
+constexpr int hint_y = 372;
+// A vertical drag this long that starts at a reply's edge turns to the neighbouring reply.
+constexpr int page_swipe_distance = 56;
 
 lv_obj_t *shape(lv_obj_t *parent, int x, int y, int width, int height, int radius,
                 std::uint32_t color) {
@@ -101,6 +111,15 @@ lv_obj_t *folded_sheet(lv_obj_t *parent, int x, int y, int width, int height) {
     return sheet;
 }
 
+// Presses on Markdown content land on the scroller, so it both scrolls and sees page swipes.
+void make_passive(lv_obj_t *object) {
+    for (uint32_t i = 0; i < lv_obj_get_child_count(object); ++i) {
+        auto *child = lv_obj_get_child(object, static_cast<int32_t>(i));
+        lv_obj_remove_flag(child, LV_OBJ_FLAG_CLICKABLE);
+        make_passive(child);
+    }
+}
+
 struct ClickHolder {
     std::function<void()> fn;
 };
@@ -166,17 +185,14 @@ UI::UI(lv_display_t *display, ActionCallback on_action) : on_action_(std::move(o
 
     header_ = lv_obj_create(root_);
     body_ = lv_obj_create(root_);
-    footer_ = lv_obj_create(root_);
-    for (auto *obj : {header_, body_, footer_}) {
+    for (auto *obj : {header_, body_}) {
         lv_obj_remove_style_all(obj);
         lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
     }
     lv_obj_set_pos(header_, 0, 0);
     lv_obj_set_size(header_, 480, 48);
     lv_obj_set_pos(body_, 0, 48);
-    lv_obj_set_size(body_, 480, 352);
-    lv_obj_set_pos(footer_, 0, 400);
-    lv_obj_set_size(footer_, 480, 80);
+    lv_obj_set_size(body_, 480, body_height);
 }
 
 UI::~UI() {
@@ -348,61 +364,102 @@ void UI::update_clock() {
     clock_minute_ = now / 60;
 }
 
-void UI::on_ai_click() {
+bool UI::chat_alert(ChatAlert &alert) const {
+    if (uncertain) {
+        alert = {"Delivery unconfirmed", "Refresh chat to check delivery.", "Press AI to refresh",
+                 Action::refresh, Action::none};
+        return true;
+    }
+    if (voice_pending && !busy) {
+        alert = {"Recording saved", "Your voice clip is kept in memory.",
+                 "Press AI to retry  \xc2\xb7  Hold to discard", Action::retry_voice,
+                 Action::discard_recording};
+        return true;
+    }
+    if (status == "Network unavailable") {
+        alert = {"Offline", "Check Wi-Fi connection and retry.", "Press AI to reconnect",
+                 Action::refresh, Action::none};
+        return true;
+    }
+    return false;
+}
+
+bool UI::on_ai_click() {
     if (page == Page::login) {
         if (user_code.empty() && !busy)
             dispatch(Action::login);
-        return;
+        return false;
     }
     if (page == Page::settings) {
         page = Page::chat;
         render();
-        return;
+        return true;
     }
-    if (page == Page::chat && !thread_id.empty()) {
-        if (recording) {
-            if (recording_too_short()) {
-                recording = false;
-                voice_working = busy = true;
-                status = "Recording too short";
-                render();
-                dispatch(Action::skip_short_recording);
-                return;
-            }
-            send_started_ = lv_tick_get();
+    if (page != Page::chat)
+        return false;
+    if (recording) {
+        if (recording_too_short()) {
             recording = false;
-            voice_pending = voice_working = busy = true;
-            status = "Sending voice message...";
+            voice_working = busy = true;
+            status = "Recording too short";
             render();
-            dispatch(Action::send_voice);
-            return;
+            dispatch(Action::skip_short_recording);
+            return true;
         }
-        if (!busy && !voice_pending && !submitting && !uncertain) {
-            recording_waveform.clear();
-            recording_started = {};
-            recording = voice_working = busy = true;
-            status.clear();
-            render();
-            dispatch(Action::start_recording);
-        }
+        send_started_ = lv_tick_get();
+        recording = false;
+        voice_pending = voice_working = busy = true;
+        status = "Sending voice message...";
+        render();
+        dispatch(Action::send_voice);
+        return true;
     }
+    ChatAlert alert{};
+    if (chat_alert(alert)) {
+        dispatch(alert.primary);
+        return false;
+    }
+    if (thread_id.empty()) {
+        if (!busy)
+            dispatch(Action::refresh);
+        return false;
+    }
+    if (busy || voice_pending || submitting)
+        return false;
+    recording_waveform.clear();
+    recording_started = {};
+    recording = voice_working = busy = true;
+    status.clear();
+    render();
+    dispatch(Action::start_recording);
+    return true;
 }
 
-void UI::on_ai_long_press() {
-    if (page == Page::chat && recording) {
+bool UI::on_ai_long_press() {
+    if (page == Page::settings) {
+        page = Page::chat;
+        render();
+        return true;
+    }
+    if (page != Page::chat)
+        return false;
+    if (recording) {
         recording = false;
         voice_working = busy = true;
         render();
         dispatch(Action::discard_recording);
-        return;
+        return true;
     }
-    if (page == Page::chat && !busy && !voice_pending && !submitting) {
-        page = Page::settings;
-        render();
-    } else if (page == Page::settings) {
-        page = Page::chat;
-        render();
+    ChatAlert alert{};
+    if (chat_alert(alert) && alert.secondary != Action::none) {
+        dispatch(alert.secondary);
+        return false;
     }
+    if (busy || voice_pending || submitting)
+        return false;
+    page = Page::settings;
+    render();
+    return true;
 }
 
 void UI::render_header() {
@@ -445,23 +502,22 @@ void UI::render_login() {
     const bool expired =
         status.rfind("Code expired", 0) == 0 || status.rfind("Sign-in expired", 0) == 0;
     if (user_code.empty() && busy) {
-        orbit_->sky(body_, 480, 352);
+        orbit_->sky(body_, 480, body_height);
         auto *t = label(body_, "Getting a code.", 40, 236, 400, ink, display_font_, 44);
         lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
         orbit_->show(OrbitScene::wait);
-        auto *f = label(footer_, "Contacting Okou...", 56, 24, 368, muted, detail_font_, 24);
-        lv_obj_set_style_text_align(f, LV_TEXT_ALIGN_CENTER, 0);
+        key_hint("Contacting Okou...");
         return;
     }
 
     if (user_code.empty() && expired) {
-        render_alert_card("Sign in again", status.c_str(), "Try again", Action::login, nullptr,
-                          Action::none);
+        render_alert_card({"Sign in again", status.c_str(), "Press AI to sign in", Action::login,
+                           Action::none});
         return;
     }
 
     if (user_code.empty()) {
-        orbit_->sky(body_, 480, 352);
+        orbit_->sky(body_, 480, body_height);
         // Invisible tap target over PocketOrbit so tapping Okou nudges it into orbit!
         auto *tap = lv_obj_create(body_);
         lv_obj_remove_style_all(tap);
@@ -480,8 +536,8 @@ void UI::render_login() {
         }
         orbit_->show(OrbitScene::welcome);
 
-        shape(footer_, 56, 0, 368, 1, 0, border);
-        pill_button(footer_, "Sign in", 140, 14, 200, 44, green, paper,
+        // Kept as a touch target so EspHub remote touch can still sign in.
+        pill_button(body_, "Sign in", 140, 366, 200, 44, green, paper,
                     [this]() { dispatch(Action::login); });
         return;
     }
@@ -510,14 +566,13 @@ void UI::render_login() {
 
     orbit_->show(OrbitScene::pairing);
 
-    shape(footer_, 56, 0, 368, 1, 0, border);
-    pill_button(footer_, "Cancel", 170, 14, 140, 42, accent, ink,
+    pill_button(body_, "Cancel", 170, 366, 140, 42, accent, ink,
                 [this]() { dispatch(Action::cancel_login); });
 }
 
 void UI::render_voice() {
-    auto *panel = shape(body_, 0, 0, 480, 352, 0, paper);
-    orbit_->sky(panel, 480, 352);
+    auto *panel = shape(body_, 0, 0, 480, body_height, 0, paper);
+    orbit_->sky(panel, 480, body_height);
 
     auto *title =
         label(panel, recording ? "Listening." : "Sending.", 40, 198, 400, ink, display_font_, 42);
@@ -576,43 +631,25 @@ void UI::render_voice() {
         LV_EVENT_DRAW_MAIN, this);
     animate_redraw(wave, 20);
     orbit_->show(recording ? OrbitScene::record : OrbitScene::wait);
-
-    shape(footer_, 56, 0, 368, 1, 0, border);
-    if (recording) {
-        pill_button(footer_, "Cancel", 68, 14, 146, 44, accent, ink, [this]() {
-            recording = false;
-            voice_working = busy = true;
-            render();
-            dispatch(Action::discard_recording);
-        });
-        pill_button(footer_, "Send", 232, 14, 180, 44, green, paper,
-                    [this]() { on_ai_click(); });
-    } else {
-        auto *f = label(footer_, "Submitting voice message...", 56, 24, 368, muted, detail_font_, 24);
-        lv_obj_set_style_text_align(f, LV_TEXT_ALIGN_CENTER, 0);
-    }
+    key_hint(recording ? "Press AI to send  \xc2\xb7  Hold to cancel"
+                       : "Submitting voice message...");
 }
 
 void UI::render_thinking() {
-    orbit_->sky(body_, 480, 352);
+    orbit_->sky(body_, 480, body_height);
     auto *t = label(body_, "Thinking.", 40, 232, 400, ink, display_font_, 44);
     lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
     auto *sub = label(body_, "Okou is working on your request", 48, 282, 384, muted, detail_font_, 26);
     lv_obj_set_style_text_align(sub, LV_TEXT_ALIGN_CENTER, 0);
     orbit_->show(OrbitScene::wait);
-
-    shape(footer_, 56, 0, 368, 1, 0, border);
-    pill_button(footer_, "Refresh", 120, 14, 140, 42, accent, ink,
-                [this]() { dispatch(Action::refresh); });
-    pill_button(footer_, LV_SYMBOL_SETTINGS, 280, 14, 80, 42, accent, ink, [this]() {
-        page = Page::settings;
-        render();
-    });
 }
 
-void UI::render_alert_card(const char *title, const char *hint, const char *primary_label,
-                           Action primary_action, const char *secondary_label,
-                           Action secondary_action) {
+void UI::key_hint(const char *text) {
+    auto *hint = label(body_, text, 40, hint_y, 400, muted, detail_font_, 24);
+    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+}
+
+void UI::render_alert_card(const ChatAlert &alert) {
     auto *page_layer = lv_obj_create(body_);
     lv_obj_remove_style_all(page_layer);
     lv_obj_remove_flag(page_layer, LV_OBJ_FLAG_SCROLLABLE);
@@ -621,23 +658,56 @@ void UI::render_alert_card(const char *title, const char *hint, const char *prim
     shape(page_layer, 6, fold_size, 370, 236 - fold_size, 0, accent);
     auto *panel = folded_sheet(page_layer, 0, 0, 370, 230);
 
-    auto *t = label(panel, title, 22, 26, 310, on_sheet, display_font_, 86);
+    auto *t = label(panel, alert.title, 22, 26, 310, on_sheet, display_font_, 86);
     lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_WRAP);
-    auto *h = label(panel, hint, 22, 124, 326, sheet_detail, font_, 84);
+    auto *h = label(panel, alert.hint, 22, 124, 326, sheet_detail, font_, 84);
     lv_label_set_long_mode(h, LV_LABEL_LONG_MODE_WRAP);
+    // Tapping the card also takes the main action, for touch and EspHub remote touch.
+    const Action primary = alert.primary;
+    attach_click(page_layer, [this, primary]() { dispatch(primary); });
 
     orbit_->show(OrbitScene::marker, 198);
+    key_hint(alert.keys);
+}
 
-    shape(footer_, 56, 0, 368, 1, 0, border);
-    if (primary_label && secondary_label) {
-        pill_button(footer_, secondary_label, 68, 14, 156, 44, accent, ink,
-                    [this, secondary_action]() { dispatch(secondary_action); });
-        pill_button(footer_, primary_label, 240, 14, 172, 44, green, paper,
-                    [this, primary_action]() { dispatch(primary_action); });
-    } else if (primary_label) {
-        pill_button(footer_, primary_label, 140, 14, 200, 44, green, paper,
-                    [this, primary_action]() { dispatch(primary_action); });
-    }
+void UI::attach_page_swipe(lv_obj_t *object) {
+    const auto handle = [](lv_event_t *e) {
+        auto *ui = static_cast<UI *>(lv_event_get_user_data(e));
+        auto *indev = lv_indev_active();
+        if (!indev)
+            return;
+        lv_point_t point;
+        lv_indev_get_point(indev, &point);
+        if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+            // Only a drag that starts at an edge turns the page; one that reaches the edge
+            // while scrolling stops there.
+            auto *scroller = ui->reader_scroller_;
+            ui->swipe_start_ = point;
+            ui->swipe_at_top_ = !scroller || lv_obj_get_scroll_top(scroller) <= 0;
+            ui->swipe_at_bottom_ = !scroller || lv_obj_get_scroll_bottom(scroller) <= 0;
+            return;
+        }
+        const int dx = point.x - ui->swipe_start_.x;
+        const int dy = point.y - ui->swipe_start_.y;
+        if (std::abs(dy) < page_swipe_distance || std::abs(dy) < 2 * std::abs(dx))
+            return;
+        // Dragging down past the top reveals the older reply; up past the bottom, the newer one.
+        if (dy > 0 ? ui->swipe_at_top_ : ui->swipe_at_bottom_)
+            ui->turn_page(dy < 0);
+    };
+    lv_obj_add_event_cb(object, handle, LV_EVENT_PRESSED, this);
+    lv_obj_add_event_cb(object, handle, LV_EVENT_RELEASED, this);
+}
+
+void UI::turn_page(bool newer) {
+    const int before = navigation_.position();
+    navigation_.step_reply(newer);
+    if (navigation_.position() == before)
+        return;
+    turn_direction_ = newer ? 1 : -1;
+    ESP_LOGI(TAG, "Reply %d of %d", navigation_.position() + 1, navigation_.count());
+    // Rebuild after the release finishes so the pressed scroller is not deleted mid-event.
+    lv_async_call([](void *ui) { static_cast<UI *>(ui)->render(); }, this);
 }
 
 void UI::render_reader() {
@@ -661,7 +731,7 @@ void UI::render_reader() {
     }
 
     if (pos < 0) {
-        orbit_->sky(body_, 480, 352);
+        orbit_->sky(body_, 480, body_height);
         auto *tap = lv_obj_create(body_);
         lv_obj_remove_style_all(tap);
         lv_obj_set_pos(tap, 140, 40);
@@ -679,36 +749,21 @@ void UI::render_reader() {
         orbit_->show(opening             ? OrbitScene::wait
                      : thread_id.empty() ? OrbitScene::marker
                                          : OrbitScene::ready);
-
-        shape(footer_, 56, 0, 368, 1, 0, border);
-        if (thread_id.empty()) {
-            pill_button(footer_, "Retry", 96, 14, 140, 44, green, paper,
-                        [this]() { dispatch(Action::refresh); });
-            pill_button(footer_, LV_SYMBOL_SETTINGS, 260, 14, 120, 44, accent, ink, [this]() {
-                page = Page::settings;
-                render();
-            });
-        } else {
-            pill_button(footer_, LV_SYMBOL_AUDIO "  Talk", 120, 14, 168, 44, green, paper,
-                        [this]() { on_ai_click(); });
-            pill_button(footer_, LV_SYMBOL_SETTINGS, 304, 14, 68, 44, accent, ink, [this]() {
-                page = Page::settings;
-                render();
-            });
-        }
+        if (!opening)
+            key_hint(thread_id.empty() ? "Press AI to retry  \xc2\xb7  Hold for settings"
+                                       : "Press AI to talk  \xc2\xb7  Hold for settings");
         return;
     }
 
-    // Folded cream Markdown sheet on the left, history rail on the right.
+    // Folded cream Markdown sheet filling the body inside the rounded corners.
     constexpr int sheet_x = 24;
     constexpr int sheet_y = 10;
-    constexpr int sheet_width = 386;
-    constexpr int sheet_height = 330;
+    constexpr int sheet_width = 426;
+    constexpr int sheet_height = 400;
     constexpr int shadow_offset = 6;
-    constexpr int sheet_right = sheet_x + sheet_width;
     constexpr int text_width = sheet_width - 36;
-    constexpr int rail_x = 438;
 
+    orbit_->hide();
     auto *page_layer = lv_obj_create(body_);
     lv_obj_remove_style_all(page_layer);
     lv_obj_remove_flag(page_layer, LV_OBJ_FLAG_SCROLLABLE);
@@ -717,6 +772,7 @@ void UI::render_reader() {
     shape(page_layer, shadow_offset, fold_size, sheet_width,
           sheet_height + shadow_offset - fold_size, 0, accent);
     auto *sheet = folded_sheet(page_layer, 0, 0, sheet_width, sheet_height);
+    attach_page_swipe(page_layer);
 
     if (turn_direction_) {
         lv_anim_t turn;
@@ -731,94 +787,51 @@ void UI::render_reader() {
         turn_direction_ = 0;
     }
 
-    {
-        const auto &reply = messages[replies[pos]];
-        const bool dated = !reply.local_sent_at.empty();
-        if (dated) {
-            label(sheet, reply.local_sent_at, 18, 10, text_width - 20, sheet_detail, detail_font_,
-                  20);
-        }
-        const int body_top = dated ? 36 : 16;
-
-        // Touch-scrollable clip container for long Markdown replies!
-        auto *scroller = lv_obj_create(sheet);
-        lv_obj_remove_style_all(scroller);
-        lv_obj_set_pos(scroller, 18, body_top);
-        lv_obj_set_size(scroller, text_width, sheet_height - body_top - 14);
-        lv_obj_set_style_bg_color(scroller, lv_color_hex(face), 0);
-        lv_obj_set_style_bg_opa(scroller, LV_OPA_COVER, 0);
-        lv_obj_set_style_text_color(scroller, lv_color_hex(on_sheet), 0);
-        lv_obj_set_scroll_dir(scroller, LV_DIR_VER);
-        lv_obj_set_scrollbar_mode(scroller, LV_SCROLLBAR_MODE_AUTO);
-
-        std::string title;
-        markdown_body(scroller, reply.text, text_width - 4, markdown_fonts_, title);
-        if (!title.empty()) {
-            label(sheet, title, 18, dated ? 32 : 12, text_width - 14, on_sheet,
-                  markdown_fonts_.heading, 34);
-            const int top = dated ? 70 : 52;
-            lv_obj_set_y(scroller, top);
-            lv_obj_set_height(scroller, sheet_height - top - 14);
-        }
+    const auto &reply = messages[replies[pos]];
+    const bool dated = !reply.local_sent_at.empty();
+    if (dated) {
+        label(sheet, reply.local_sent_at, 18, 10, text_width - 20, sheet_detail, detail_font_, 20);
     }
+    const int body_top = dated ? 36 : 16;
 
-    // Right-side History Rail (pin newest reply at bottom, show up to 5 nodes).
-    const int max_visible = 5;
-    const int start = std::max(0, std::min(pos - 1, count - max_visible));
-    const int visible = std::min(max_visible, count);
-    const auto dots = [&](std::size_t n, int y) {
-        for (std::size_t j = 0; j < std::min<std::size_t>(n, 5); ++j)
-            shape(body_, rail_x + 5 + static_cast<int>(j) * 5, y, 3, 3, 1, gold);
-    };
-    for (int j = 0; j < visible; ++j) {
-        const int k = (j == visible - 1) ? (count - 1) : (start + j);
-        const int y = 300 - (visible - 1 - j) * 56;
-        if (j) {
-            if (k == start + j) {
-                shape(body_, rail_x, y - 48, 2, 44, 0, accent);
-            } else {
-                shape(body_, rail_x, y - 48, 2, 16, 0, accent);
-                shape(body_, rail_x, y - 24, 2, 18, 0, accent);
-            }
-        }
-        dots(replies[k] - (k ? replies[k - 1] + 1 : 0), y - 26);
-        if (k == pos) {
-            shape(body_, sheet_right, y, rail_x - sheet_right - 12, 2, 0, muted);
-            orbit_->show(OrbitScene::bookmark, 48 + y);
-            const int dist = count - 1 - pos;
-            if (dist > 0) {
-                label(body_, std::to_string(dist), rail_x + 14, y - 9, 26, green, detail_font_, 20);
-            }
-        } else {
-            shape(body_, rail_x - 4, y, 10, 2, 0, muted);
-        }
+    // Touch-scrollable clip container for long Markdown replies.
+    auto *scroller = lv_obj_create(sheet);
+    lv_obj_remove_style_all(scroller);
+    lv_obj_set_pos(scroller, 18, body_top);
+    lv_obj_set_size(scroller, text_width, sheet_height - body_top - 14);
+    lv_obj_set_style_bg_color(scroller, lv_color_hex(face), 0);
+    lv_obj_set_style_bg_opa(scroller, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(scroller, lv_color_hex(on_sheet), 0);
+    lv_obj_set_scroll_dir(scroller, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(scroller, LV_SCROLLBAR_MODE_OFF);
+
+    std::string title;
+    markdown_body(scroller, reply.text, text_width - 4, markdown_fonts_, title);
+    make_passive(scroller);
+    if (!title.empty()) {
+        label(sheet, title, 18, dated ? 32 : 12, text_width - 14, on_sheet, markdown_fonts_.heading,
+              34);
+        const int top = dated ? 70 : 52;
+        lv_obj_set_y(scroller, top);
+        lv_obj_set_height(scroller, sheet_height - top - 14);
     }
-    dots(messages.size() - (replies.empty() ? 0 : replies.back() + 1), 324);
+    reader_scroller_ = scroller;
+    attach_page_swipe(scroller);
 
-    // Touch action footer: [ Older ] [ Talk ] [ Newer ] [ Settings ]
-    shape(footer_, 56, 0, 368, 1, 0, border);
-    pill_button(footer_, LV_SYMBOL_LEFT, 58, 14, 62, 44, pos > 0 ? accent : 0x1b2638,
-                pos > 0 ? ink : border, [this, pos]() {
-                    if (pos > 0) {
-                        navigation_.step_reply(false);
-                        turn_direction_ = -1;
-                        render();
-                    }
-                });
-    pill_button(footer_, LV_SYMBOL_AUDIO "  Talk", 132, 14, 150, 44, green, paper,
-                [this]() { on_ai_click(); });
-    pill_button(footer_, LV_SYMBOL_RIGHT, 294, 14, 62, 44, pos + 1 < count ? accent : 0x1b2638,
-                pos + 1 < count ? ink : border, [this, pos, count]() {
-                    if (pos + 1 < count) {
-                        navigation_.step_reply(true);
-                        turn_direction_ = 1;
-                        render();
-                    }
-                });
-    pill_button(footer_, LV_SYMBOL_SETTINGS, 368, 14, 54, 44, accent, ink, [this]() {
-        page = Page::settings;
-        render();
-    });
+    // Keep the reading position when the same reply is rebuilt, e.g. for a battery update.
+    lv_obj_update_layout(scroller);
+    const int viewport = lv_obj_get_content_height(scroller);
+    navigation_.measure(viewport + lv_obj_get_scroll_bottom(scroller), viewport);
+    if (navigation_.offset())
+        lv_obj_scroll_to_y(scroller, navigation_.offset(), LV_ANIM_OFF);
+    lv_obj_add_event_cb(
+        scroller,
+        [](lv_event_t *e) {
+            auto *ui = static_cast<UI *>(lv_event_get_user_data(e));
+            const int y = lv_obj_get_scroll_y(lv_event_get_target_obj(e));
+            ui->navigation_.scroll(y - ui->navigation_.offset());
+        },
+        LV_EVENT_SCROLL_END, this);
 }
 
 void UI::render_settings() {
@@ -857,12 +870,7 @@ void UI::render_settings() {
         });
     }
     orbit_->show(OrbitScene::marker, 146);
-
-    shape(footer_, 56, 0, 368, 1, 0, border);
-    pill_button(footer_, "Back", 160, 14, 160, 44, accent, ink, [this]() {
-        page = Page::chat;
-        render();
-    });
+    key_hint("Press AI to go back");
 }
 
 void UI::render() {
@@ -870,8 +878,8 @@ void UI::render() {
     if (page == Page::chat && recording && recording_clock_)
         return;
     recording_clock_ = nullptr;
+    reader_scroller_ = nullptr;
     lv_obj_clean(body_);
-    lv_obj_clean(footer_);
 
     if (page == Page::chat && recording) {
         render_voice();
@@ -885,23 +893,13 @@ void UI::render() {
         render_settings();
         return;
     }
-    if (uncertain || voice_pending || submitting || status == "Network unavailable") {
-        const bool retained = voice_pending && !busy;
-        const bool offline = (status == "Network unavailable");
-        if (!uncertain && !retained && !offline) {
-            render_voice();
-            return;
-        }
-        if (uncertain) {
-            render_alert_card("Delivery unconfirmed", "Refresh chat to check delivery.", "Refresh",
-                              Action::refresh, nullptr, Action::none);
-        } else if (retained) {
-            render_alert_card("Recording saved", "Your voice clip is kept in memory.", "Retry",
-                              Action::retry_voice, "Discard", Action::discard_recording);
-        } else {
-            render_alert_card("Offline", "Check Wi-Fi connection and retry.", "Reconnect",
-                              Action::refresh, "Chat", Action::none);
-        }
+    ChatAlert alert{};
+    if (chat_alert(alert)) {
+        render_alert_card(alert);
+        return;
+    }
+    if (voice_pending || submitting) {
+        render_voice();
         return;
     }
     render_reader();
