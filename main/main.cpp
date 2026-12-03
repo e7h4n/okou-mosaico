@@ -627,6 +627,10 @@ extern "C" void app_main(void) {
                 if (wifi_online != ui->wifi_online) {
                     ui->wifi_online = wifi_online;
                     dirty = true;
+                    // The first chat load at boot can run before Wi-Fi is up; retry it then.
+                    if (wifi_online && ui->page == okou::Page::chat &&
+                        ui->status == "Network unavailable")
+                        engine.handle_action(okou::Action::refresh);
                 }
                 const auto next_bat = okou::hw::read_battery();
                 if (next_bat.percent != ui->battery.percent ||
