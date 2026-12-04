@@ -63,8 +63,11 @@ class UI {
     UI &operator=(const UI &) = delete;
 
     void render();
-    void on_ai_click();
-    void on_ai_long_press();
+    // The AI key drives the chat: a press talks, sends or takes an alert's main action, and a
+    // long press cancels a recording, takes an alert's other action or opens settings.
+    // Both return whether they rendered.
+    bool on_ai_click();
+    bool on_ai_long_press();
 
     void open_thread(const std::string &id);
     void reset_account();
@@ -82,7 +85,6 @@ class UI {
     lv_obj_t *root_ = nullptr;
     lv_obj_t *header_ = nullptr;
     lv_obj_t *body_ = nullptr;
-    lv_obj_t *footer_ = nullptr;
     lv_obj_t *clock_ = nullptr;
     lv_obj_t *recording_clock_ = nullptr;
     std::time_t clock_minute_ = -1;
@@ -102,17 +104,32 @@ class UI {
     RecordingWaveform::Overview sending_wave_;
     uint32_t send_started_ = 0;
     int turn_direction_ = 0;
+    lv_obj_t *reader_scroller_ = nullptr;
+    lv_point_t swipe_start_{};
+    bool swipe_at_top_ = false;
+    bool swipe_at_bottom_ = false;
+
+    // A chat state that needs a decision before talking again.
+    struct ChatAlert {
+        const char *title;
+        const char *hint;
+        const char *keys;
+        Action primary;
+        Action secondary;
+    };
 
     void dispatch(Action action);
+    bool chat_alert(ChatAlert &alert) const;
     void render_header();
     void render_login();
     void render_voice();
     void render_thinking();
     void render_reader();
     void render_settings();
-    void render_alert_card(const char *title, const char *hint, const char *primary_label,
-                           Action primary_action, const char *secondary_label,
-                           Action secondary_action);
+    void render_alert_card(const ChatAlert &alert);
+    void key_hint(const char *text);
+    void attach_page_swipe(lv_obj_t *object);
+    void turn_page(bool newer);
 
     lv_obj_t *label(lv_obj_t *parent, const std::string &text, int x, int y, int width,
                     std::uint32_t color, const lv_font_t *font = nullptr, int height = 0);

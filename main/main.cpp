@@ -616,20 +616,21 @@ extern "C" void app_main(void) {
         if (bsp_display_lock(-1)) {
             bool dirty = engine.drain_ui();
             remote_touch.poll();
-            if (clicked) {
-                ui->on_ai_click();
-                dirty = false; // on_ai_click renders when needed
-            }
-            if (long_pressed) {
-                ui->on_ai_long_press();
+            // A key handler that rendered already showed any drained updates.
+            if (clicked && ui->on_ai_click())
                 dirty = false;
-            }
+            if (long_pressed && ui->on_ai_long_press())
+                dirty = false;
             if (battery_due) {
                 last_battery_tick = xTaskGetTickCount();
                 const bool wifi_online = eh_net_has_ip();
                 if (wifi_online != ui->wifi_online) {
                     ui->wifi_online = wifi_online;
                     dirty = true;
+                    // The first chat load at boot can run before Wi-Fi is up; retry it then.
+                    if (wifi_online && ui->page == okou::Page::chat &&
+                        ui->status == "Network unavailable")
+                        engine.handle_action(okou::Action::refresh);
                 }
                 const auto next_bat = okou::hw::read_battery();
                 if (next_bat.percent != ui->battery.percent ||
